@@ -1,0 +1,36 @@
+\begin{thebibliography}{}
+
+\bibitem [\protect \citeauthoryear {%
+Almeida%
+, Nunes%
+\BCBL {}\ \BBA {} Machado%
+}{%
+Almeida%
+\ \protect \BOthers {.}}{%
+{\protect \APACyear {2025}}%
+}]{%
+almeida2025reviews}
+\APACinsertmetastar {%
+almeida2025reviews}%
+\begin{APACrefauthors}%
+Almeida, A.%
+, Nunes, A\BPBI P.%
+\BCBL {}\ \BBA {} Machado, L\BPBI P.%
+\end{APACrefauthors}%
+\unskip\
+\newblock
+\APACrefYearMonthDay{2025}{}{}.
+\newblock
+{\BBOQ}\APACrefatitle {How Do Reviews Impact {Airbnb}'s Prices? A Hedonic
+  Approach} {How do reviews impact {Airbnb}'s prices? a hedonic
+  approach}.{\BBCQ}
+\newblock
+\APACjournalVolNumPages{Tourism and Hospitality}{6}{4}{181}.
+\newblock
+\begin{APACrefURL} \url{https://doi.org/10.3390/tourhosp6040181}
+  \end{APACrefURL}
+\newblock
+\begin{APACrefDOI} \doi{10.3390/tourhosp6040181} \end{APACrefDOI}
+\PrintBackRefs{\CurrentBib}
+
+\end{thebibliography}

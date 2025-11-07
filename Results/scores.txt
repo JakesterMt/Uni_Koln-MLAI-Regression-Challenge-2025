@@ -1,0 +1,8 @@
+Validation / leaderboard RMSE (price scale, lower is better)
+
+- `submission_ols.csv`: 252.1124
+- `submission_ridge.csv`: 252.4693
+- `submission_lasso.csv`: 252.2343
+- `MLAI 2025 random forests Submission.csv`: 248.4254
+- `MLAI 2025 XGBoost Submission.csv`: 250.4266
+- `Final-Group_17_submission.csv`: 248.1573 *(final Kaggle upload, refit random forest)*

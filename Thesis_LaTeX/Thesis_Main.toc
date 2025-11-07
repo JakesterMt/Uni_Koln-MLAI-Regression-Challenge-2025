@@ -1,0 +1,16 @@
+\contentsline {section}{\numberline {1}Executive Summary}{III}{section.1}%
+\contentsline {section}{\numberline {2}\textbf {Dataset}}{1}{section.2}%
+\contentsline {subsection}{\numberline {2.1}\textbf {2.1 Data Processing \& Preparation:}}{1}{subsection.2.1}%
+\contentsline {subsection}{\numberline {2.2}\textbf {2.2 Exploratory Data Analysis:}}{1}{subsection.2.2}%
+\contentsline {section}{\numberline {3}Methods}{5}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Strategy Overview}{5}{subsection.3.1}%
+\contentsline {subsection}{\numberline {3.2}Data Partitioning}{6}{subsection.3.2}%
+\contentsline {subsection}{\numberline {3.3}Preprocessing Pipeline}{6}{subsection.3.3}%
+\contentsline {subsection}{\numberline {3.4}Models}{6}{subsection.3.4}%
+\contentsline {section}{\numberline {4}Results}{8}{section.4}%
+\contentsline {subsection}{\numberline {4.1}Model Performance}{8}{subsection.4.1}%
+\contentsline {subsection}{\numberline {4.2}Signal Diagnostics}{9}{subsection.4.2}%
+\contentsline {subsection}{\numberline {4.3}Final Model Steps}{9}{subsection.4.3}%
+\contentsline {subsection}{\numberline {4.4}Limitations and Suggestions for Future Work}{10}{subsection.4.4}%
+\contentsline {subsection}{\numberline {4.5}Key Takeaways}{10}{subsection.4.5}%
+\contentsline {section}{\numberline {}References}{11}{section.5}%

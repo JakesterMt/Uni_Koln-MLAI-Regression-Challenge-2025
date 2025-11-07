@@ -1,0 +1,33 @@
+Checklist for each task
+Your task is to use the models that we have learned during class.
+1. Explanatory data analysis (descriptives, best in visual and/or tabular form depending on your problem
+statement).
+2. Predictive modeling: A comparison of different machine learning methods (in-sample /( out-of-sample).
+Elaborate on your choice of a final model.
+3. Use RMSE (for the regression task) and AUC (for the classification task) to compare models
+4. Findings: give a short summary of your findings.
+5. Comment on the sections of your code and generate a PDF from it
+6. Please upload your final report and code in ILIAS to the designated folder.
+7. Please list your participants clearly on the front.
+page 1 of 2
+Machine Learning and Artificial Intelligence October 13, 2025
+Format
+For both challenges, you will be provided with templates (./template). Max. page number is 15 (including
+everything).
+Grading
+The evaluation criteria are as follows. In total, you can achieve 35 points for each challenge (regression
+and classification), split up across five blocks.
+• Executive Summary (10P)
+– Write a brief executive summary about the task at hand (regression or classification). Summarize
+your choice of models and results (about 1 page).
+• Dataset (5P)
+– Exploratory data analysis
+– Comment on your data wrangling process (filtering, augmenting with data,. . . )
+– Comment on your variables of interest
+• Methods (10P)
+– Comment on your models?
+– Show R/Python model code
+• Results (10P)
+– Present model results
+– Compare models using RMSE or AUC
+– Comment on model selection

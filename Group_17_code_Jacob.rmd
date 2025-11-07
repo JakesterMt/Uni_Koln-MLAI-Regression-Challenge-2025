@@ -1,0 +1,822 @@
+---
+title: MLAI_Regression_Assignment_Group_17
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r setup, message=FALSE, warning=FALSE}
+# Load packages
+
+library(tidyverse)
+library(dplyr)
+library(viridis)
+library(gridExtra)
+library(scales)
+library(corrplot)
+library(RColorBrewer)
+library(lubridate)
+library(janitor)
+#ibrary(tidymodels) the package tidymodels is not working properly - therefore we are loading all tidymodels components individually
+library(glue)
+library(knitr)
+library(kableExtra)
+library(geosphere) # For distance calculation for distHaversine
+library(rsample)
+library(recipes)
+library(parsnip)
+library(workflows)
+library(yardstick)
+  # includes parsnip, recipes, workflows, rsample, yardstick, tune, etc.
+library(doParallel)  # for parallel tuning
+library(vip)         # for variable importance plots
+library(glmnet)      # for ridge/lasso backend
+library(ranger)      # for random forest backend
+library(xgboost)
+library(rsample)     # for vfold_cv(), initial_split(), etc.
+library(parsnip)     # for model specs like linear_reg(), rand_forest()
+library(workflows)   # for workflow(), add_recipe(), add_model()
+library(tune)        # for tune_grid(), select_best(), etc.
+library(yardstick)   # for rmse(), metrics
+library(stacks)      # for model stacking
+library(ranger)      # random forest engine
+library(xgboost) 
+library(dials)
+
+# Set seed for reproducibility
+set.seed(12345)
+
+```
+
+# 1. Load data
+
+```{r load-data}
+# Read the training data (change path if necessary)
+train_raw <- read.csv("train.csv")
+
+# Quick glimpse
+glimpse(train_raw)
+
+# Show number of rows / columns
+cat(glue("Rows: {nrow(train_raw)}, Columns: {ncol(train_raw)}\n"))
+```
+
+# 2. Initial data checks & descriptive statistics
+
+```{r initial-checks}
+# Check for duplicates by id
+dups <- train_raw %>% group_by(ID) %>% filter(n() > 1) %>% ungroup()
+cat(glue("Duplicate rows by id: {nrow(dups)}\n"))
+
+# Missing value summary
+missing_summary <- train_raw %>%
+  summarize_all(~ sum(is.na(.))) %>%
+  gather(variable, missing) %>%
+  arrange(desc(missing))
+
+kable(missing_summary, caption = "Missing values by variable") %>%
+  kable_styling(full_width = F)
+
+# Summary of numeric variables
+train_raw %>% select_if(is.numeric) %>% summary()
+```
+
+**Comment:** at this stage we inspect missing values, duplicates, and numeric summaries to decide on imputation and outlier handling strategies.
+
+# 3. Exploratory visualization
+```{r eda-plots, fig.width=10, fig.height=7}
+
+# Set a professional theme for all plots
+theme_set(theme_minimal(base_size = 12) +
+  theme(plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        plot.subtitle = element_text(size = 11, hjust = 0.5, color = "gray40"),
+        axis.title = element_text(face = "bold"),
+        legend.position = "right",
+        panel.grid.minor = element_blank()))
+
+# Distribution of price (raw)
+train_raw %>%
+  ggplot(aes(x = price)) +
+  geom_histogram(bins = 60, fill = "#2C3E50", color = "white", alpha = 0.8) +
+  geom_vline(aes(xintercept = median(price, na.rm = TRUE)), 
+             color = "#E74C3C", linetype = "dashed", size = 1) +
+  annotate("text", x = median(train_raw$price, na.rm = TRUE) * 1.5, 
+           y = Inf, label = paste("Median: $", round(median(train_raw$price, na.rm = TRUE)), sep = ""),
+           vjust = 2, color = "#E74C3C", fontface = "bold") +
+  labs(title = "Distribution of Listing Prices",
+       subtitle = "Raw price distribution showing right skewness",
+       x = "Price (USD)", 
+       y = "Frequency") +
+  theme(panel.grid.major.x = element_blank())
+
+# Price distribution on log scale (helps with skewness)
+train_raw %>%
+  ggplot(aes(x = log1p(price))) +
+  geom_histogram(bins = 60, fill = "#3498DB", color = "white", alpha = 0.8) +
+  geom_vline(aes(xintercept = median(log1p(price), na.rm = TRUE)), 
+             color = "#E74C3C", linetype = "dashed", size = 1) +
+  labs(title = "Distribution of Log-Transformed Prices",
+       subtitle = "Log(price + 1) transformation for normalized distribution",
+       x = "Log(Price + 1)", 
+       y = "Frequency") +
+  theme(panel.grid.major.x = element_blank())
+
+# Compute mean and standard deviation of price
+price_mean <- mean(train_raw$price, na.rm = TRUE)
+price_sd   <- sd(train_raw$price, na.rm = TRUE)
+
+# Filter out listings with price greater than mean + 2*sd
+train_raw <- train_raw %>%
+  filter(price <= price_mean + 2 * price_sd)
+
+# Print how many rows were removed
+cat(glue("Removed {5118 - nrow(train_raw)} outlier rows (price > mean + 2 SD)\n"))
+
+# Price by room_type (boxplot) — helps see group differences
+train_raw %>%
+  filter(!is.na(room_type)) %>%
+  ggplot(aes(x = reorder(room_type, price, FUN = median), y = price, fill = room_type)) +
+  geom_boxplot(alpha = 0.7, outlier.alpha = 0.5, outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white") +
+  scale_fill_brewer(palette = "Set2") +
+  coord_flip() +
+  labs(title = "Price Distribution by Room Type",
+       subtitle = "Boxplots showing median, quartiles, and outliers (diamond = mean)",
+       x = "Room Type", 
+       y = "Price (USD)") +
+  theme(legend.position = "none")
+
+# Distribution by room types (Pie Chart)
+room_type_counts <- train_raw %>%
+  filter(!is.na(room_type)) %>%
+  count(room_type) %>%
+  mutate(percentage = n / sum(n) * 100,
+         label = paste0(room_type, "\n", n, " (", round(percentage, 1), "%)"))
+
+ggplot(room_type_counts, aes(x = "", y = n, fill = room_type)) +
+  geom_bar(stat = "identity", width = 1, color = "white", size = 1.5) +
+  coord_polar("y", start = 0) +
+  scale_fill_brewer(palette = "Set2") +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            fontface = "bold", size = 4) +
+  labs(title = "Distribution of Listings by Room Type",
+       subtitle = paste0("Total listings: ", sum(room_type_counts$n)),
+       fill = "Room Type") +
+  theme_void() +
+  theme(plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        plot.subtitle = element_text(size = 11, hjust = 0.5, color = "gray40"),
+        legend.position = "right",
+        legend.text = element_text(size = 10))
+
+# Distribution of reviews per month
+train_raw %>%
+  filter(!is.na(reviews_per_month), reviews_per_month > 0) %>%
+  ggplot(aes(x = reviews_per_month)) +
+  geom_histogram(bins = 50, fill = "#9B59B6", color = "white", alpha = 0.8) +
+  geom_vline(aes(xintercept = median(reviews_per_month, na.rm = TRUE)), 
+             color = "#E74C3C", linetype = "dashed", size = 1) +
+  annotate("text", x = median(train_raw$reviews_per_month, na.rm = TRUE) * 2, 
+           y = Inf, 
+           label = paste("Median:", round(median(train_raw$reviews_per_month, na.rm = TRUE), 2)),
+           vjust = 2, color = "#E74C3C", fontface = "bold") +
+  labs(title = "Distribution of Reviews per Month",
+       subtitle = "Frequency of monthly review rates across listings",
+       x = "Reviews per Month", 
+       y = "Frequency") +
+  theme(panel.grid.major.x = element_blank())
+
+# Correlation heatmap with price and other numerical columns
+# Select relevant columns for correlation
+cor_data <- train_raw %>%
+  select(price, minimum_nights, number_of_reviews, reviews_per_month, 
+         calculated_host_listings_count, availability_365, latitude, longitude) %>%
+  na.omit()
+
+# Calculate correlation matrix
+cor_matrix <- cor(cor_data)
+
+# Create correlation plot using corrplot
+corrplot(cor_matrix, 
+         method = "color",
+         type = "upper",
+         order = "hclust",
+         addCoef.col = "black",
+         tl.col = "black",
+         tl.srt = 45,
+         tl.cex = 0.9,
+         number.cex = 0.8,
+         col = colorRampPalette(c("#E74C3C", "white", "#3498DB"))(200),
+         title = "Correlation Heatmap: Price and Numerical Variables",
+         mar = c(0, 0, 2, 0),
+         cl.cex = 0.8)
+
+
+# Scatter of price across geographic coordinates
+train_raw %>%
+  ggplot(aes(x = longitude, y = latitude, color = price)) +
+  geom_point(alpha = 0.6, size = 2) +
+  scale_color_viridis_c(option = "plasma", 
+                        name = "Price\n(USD)",
+                        labels = scales::dollar_format()) +
+  labs(title = "Geographic Distribution of Airbnb Listings",
+       subtitle = "Listings colored by price showing spatial pricing patterns",
+       x = "Longitude", 
+       y = "Latitude") +
+  theme(legend.key.height = unit(1.5, "cm"))
+
+```
+
+**Comment:** Price is usually heavily right-skewed (few expensive listings). Log-transforming the target often improves model performance and makes errors more homoscedastic.
+
+# 4. Missingness diagnosis & decisions
+
+```{r missing-diagnosis}
+# Show rows with missing last_review or reviews_per_month
+train_raw %>% select(ID, number_of_reviews, reviews_per_month, last_review) %>%
+  filter(is.na(reviews_per_month) | is.na(last_review)) %>%
+  slice_head(n = 10)
+
+# Decide: if number_of_reviews == 0 then reviews_per_month should be 0; otherwise impute
+train_raw <- train_raw %>%
+  mutate(reviews_per_month = if_else(number_of_reviews == 0 & is.na(reviews_per_month), 0, reviews_per_month))
+
+# Count remaining missing
+train_raw %>% summarize_all(~ sum(is.na(.))) %>% gather(v, m) %>% arrange(desc(m)) %>% kable()
+```
+
+**Comment:** We impute `reviews_per_month` as 0 for listings with zero reviews. Other missing values (e.g., `last_review`) will be handled in feature engineering (converted to recency, NA means never reviewed).
+
+# 5. Outlier handling for price & transforms
+
+```{r outliers}
+# Examine percentiles for price after removing outliers
+price_pcts <- quantile(train_raw$price, probs = c(0, 0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99, 1), na.rm = TRUE)
+price_pcts
+
+```
+
+# 6. Feature engineering
+
+# We create a set of features that are plausibly predictive of price:
+# * `log_price` — natural log of price + 1 (main modeling target).
+# * `days_since_last_review` — recency of reviews (useful signal).
+# * `reviews_per_month` already present (imputed).
+# * `host_listing_count_cat` — categorical bucket of `calculated_host_listings_count`.
+# * `availability_flag` — high availability vs low (indicator).
+# * `dist_to_downtown_km` — haversine distance to Chicago city centre (latitude 41.8781, longitude -87.6298).
+
+```{r feature-engineering, fig.width=12, fig.height=8}
+# Coordinates for Chicago city center (approx)
+chi_center <- c(-87.6298, 41.8781) # (lon, lat)
+
+train_fe <- train_raw %>%
+  # Convert types
+  mutate(
+    last_review = ymd(last_review),
+    room_type = as.factor(room_type),
+    host_id = as.character(host_id),
+    host_name = as.character(host_name),
+    name = as.character(name)
+  ) %>%
+  # Create log target
+  mutate(log_price = log1p(price)) %>%
+  # Days since last review: if NA -> a large number (e.g. since dataset snapshot), or keep NA for separate indicator
+  mutate(days_since_last_review = as.numeric(difftime(Sys.Date(), last_review, units = "days"))) %>%
+  mutate(days_since_last_review = if_else(is.na(days_since_last_review), NA_real_, days_since_last_review)) %>%
+  # Create indicator for no reviews ever
+  mutate(no_reviews = if_else(number_of_reviews == 0, 1L, 0L)) %>%
+  # Host listing count buckets
+  mutate(host_listing_count_cat = case_when(
+    calculated_host_listings_count == 1 ~ "single",
+    calculated_host_listings_count %in% 2:3 ~ "small",
+    calculated_host_listings_count %in% 4:10 ~ "multi",
+    calculated_host_listings_count > 10 ~ "super",
+    TRUE ~ "unknown"
+  )) %>%
+  mutate(host_listing_count_cat = factor(host_listing_count_cat, 
+                                          levels = c("single", "small", "multi", "super", "unknown"))) %>%
+  # Availability binary flag
+  mutate(high_availability = if_else(availability_365 > 180, 1L, 0L))
+
+# Distance to downtown (haversine) - expects lon, lat in degrees
+train_fe <- train_fe %>%
+  mutate(dist_to_downtown_m = distHaversine(cbind(longitude, latitude), chi_center),
+         dist_to_downtown_km = dist_to_downtown_m / 1000)
+
+# Quick check on engineered features
+train_fe %>% 
+  select(ID, price, log_price, no_reviews, days_since_last_review, 
+         host_listing_count_cat, high_availability, dist_to_downtown_km) %>%
+  slice_sample(n = 10) %>% 
+  kable(digits = 2, caption = "Sample of Engineered Features")
+
+# Set professional theme
+theme_set(theme_minimal(base_size = 12) +
+  theme(plot.title = element_text(face = "bold", size = 14, hjust = 0.5),
+        plot.subtitle = element_text(size = 10, hjust = 0.5, color = "gray40"),
+        axis.title = element_text(face = "bold", size = 11),
+        legend.position = "right",
+        panel.grid.minor = element_blank()))
+
+# Visual 1: Price vs distance to downtown with density contours
+p1 <- train_fe %>%
+  ggplot(aes(x = dist_to_downtown_km, y = log1p(price))) +
+  geom_hex(bins = 40, alpha = 0.8) +
+  geom_smooth(method = "loess", color = "#E74C3C", size = 1.5, se = TRUE, 
+              fill = "#E74C3C", alpha = 0.2) +
+  scale_fill_viridis_c(option = "plasma", name = "Count", 
+                       trans = "log10", labels = comma) +
+  labs(title = "Price Relationship with Distance to Downtown",
+       subtitle = "Log-transformed prices decrease with distance from city center",
+       x = "Distance to Downtown (km)", 
+       y = "Log(Price + 1)") +
+  annotate("point", x = 0, y = max(log1p(train_fe$price), na.rm = TRUE), 
+           color = "#E74C3C", size = 4, shape = 17) +
+  annotate("text", x = 2, y = max(log1p(train_fe$price), na.rm = TRUE), 
+           label = "Downtown", color = "#E74C3C", fontface = "bold", hjust = 0)
+
+# Visual 2: Price by host listing category
+p2 <- train_fe %>%
+  filter(!is.na(host_listing_count_cat)) %>%
+  ggplot(aes(x = host_listing_count_cat, y = price, fill = host_listing_count_cat)) +
+  geom_violin(alpha = 0.6, trim = TRUE) +
+  geom_boxplot(width = 0.2, alpha = 0.8, outlier.alpha = 0.3) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, 
+               fill = "white", color = "black") +
+  scale_fill_brewer(palette = "Set2") +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Price Distribution by Host Listing Count",
+       subtitle = "Single-listing hosts vs multi-property hosts (diamond = mean)",
+       x = "Host Listing Category", 
+       y = "Price (USD)") +
+  theme(legend.position = "none")
+
+# Visual 3: Availability impact on price
+p3 <- train_fe %>%
+  mutate(availability_group = factor(if_else(high_availability == 1, 
+                                             "High (>180 days)", 
+                                             "Low (≤180 days)"),
+                                     levels = c("Low (≤180 days)", "High (>180 days)"))) %>%
+  ggplot(aes(x = availability_group, y = price, fill = availability_group)) +
+  geom_violin(alpha = 0.6, trim = TRUE) +
+  geom_boxplot(width = 0.3, alpha = 0.8, outlier.alpha = 0.3) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, 
+               fill = "white", color = "black") +
+  scale_fill_manual(values = c("#3498DB", "#E67E22")) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Price by Availability Status",
+       subtitle = "Comparing high vs low availability listings (diamond = mean)",
+       x = "Availability Category", 
+       y = "Price (USD)") +
+  theme(legend.position = "none")
+
+# Visual 4: Days since last review impact
+p4 <- train_fe %>%
+  filter(!is.na(days_since_last_review), days_since_last_review < 1000) %>%
+  ggplot(aes(x = days_since_last_review, y = price)) +
+  geom_point(alpha = 0.3, color = "#9B59B6", size = 1) +
+  geom_smooth(method = "loess", color = "#E74C3C", size = 1.5, se = TRUE,
+              fill = "#E74C3C", alpha = 0.2) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Price vs Review Recency",
+       subtitle = "Relationship between listing price and days since last review",
+       x = "Days Since Last Review", 
+       y = "Price (USD)")
+
+# Visual 5: Geographic price distribution with distance zones
+p5 <- train_fe %>%
+  mutate(distance_zone = cut(dist_to_downtown_km, 
+                             breaks = c(0, 5, 10, 15, Inf),
+                             labels = c("0-5km", "5-10km", "10-15km", ">15km"),
+                             include.lowest = TRUE)) %>%
+  ggplot(aes(x = longitude, y = latitude, color = price)) +
+  geom_point(alpha = 0.5, size = 2) +
+  geom_point(aes(x = chi_center[1], y = chi_center[2]), 
+             color = "#E74C3C", size = 5, shape = 17) +
+  annotate("text", x = chi_center[1], y = chi_center[2] - 0.02, 
+           label = "Downtown", color = "#E74C3C", fontface = "bold", size = 4) +
+  scale_color_viridis_c(option = "plasma", name = "Price\n(USD)", 
+                        labels = dollar_format()) +
+  labs(title = "Geographic Price Distribution with City Center",
+       subtitle = "Spatial patterns showing price premiums near downtown Chicago",
+       x = "Longitude", 
+       y = "Latitude")
+
+# Visual 6: Summary statistics by room type and distance
+p6 <- train_fe %>%
+  mutate(distance_zone = cut(dist_to_downtown_km, 
+                             breaks = c(0, 5, 10, 15, Inf),
+                             labels = c("0-5km", "5-10km", "10-15km", ">15km"),
+                             include.lowest = TRUE)) %>%
+  filter(!is.na(room_type), !is.na(distance_zone)) %>%
+  group_by(distance_zone, room_type) %>%
+  summarise(avg_price = mean(price, na.rm = TRUE),
+            count = n(), .groups = "drop") %>%
+  ggplot(aes(x = distance_zone, y = avg_price, fill = room_type, group = room_type)) +
+  geom_col(position = "dodge", alpha = 0.8) +
+  geom_text(aes(label = paste0("$", round(avg_price))), 
+            position = position_dodge(width = 0.9), 
+            vjust = -0.5, size = 3, fontface = "bold") +
+  scale_fill_brewer(palette = "Set2", name = "Room Type") +
+  scale_y_continuous(labels = dollar_format(), expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Average Price by Distance Zone and Room Type",
+       subtitle = "Price premiums for downtown locations across all room types",
+       x = "Distance from Downtown", 
+       y = "Average Price (USD)") +
+  theme(panel.grid.major.x = element_blank())
+
+# Display all plots
+print(p1)
+print(p2)
+print(p3)
+print(p4)
+print(p5)
+print(p6)
+
+# Feature engineering summary statistics
+cat("\n=== Feature Engineering Summary ===\n")
+cat(sprintf("Distance to downtown - Min: %.2f km, Max: %.2f km, Mean: %.2f km\n",
+            min(train_fe$dist_to_downtown_km, na.rm = TRUE),
+            max(train_fe$dist_to_downtown_km, na.rm = TRUE),
+            mean(train_fe$dist_to_downtown_km, na.rm = TRUE)))
+
+cat(sprintf("\nHigh availability listings: %d (%.1f%%)\n",
+            sum(train_fe$high_availability, na.rm = TRUE),
+            100 * mean(train_fe$high_availability, na.rm = TRUE)))
+
+cat(sprintf("Listings with no reviews: %d (%.1f%%)\n",
+            sum(train_fe$no_reviews, na.rm = TRUE),
+            100 * mean(train_fe$no_reviews, na.rm = TRUE)))
+
+cat("\nHost listing count distribution:\n")
+print(table(train_fe$host_listing_count_cat))
+
+```
+
+**Justification:** Distance to downtown is often important in urban listing price prediction. Host listing counts capture host professionalism. Recency of reviews often correlates with demand and reliability.
+
+# 7. Create modeling recipe (tidymodels) — preprocessing steps
+
+We build a recipe that handles missing data imputation, dummy encoding of factors, interactions/polynomials (if desired), and normalization.
+
+```{r recipe}
+# Create a factor of room_type and host_listing_count_cat already done
+
+# create a price quartile for stratified splitting (not used as predictor)
+train_fe <- train_fe %>% mutate(price_q = ntile(price, 4))
+
+# Split 80/20 using initial_split with stratification by price quartile to preserve distribution
+split <- initial_split(train_fe, prop = 0.8, strata = price_q)
+train_data <- training(split)
+valid_data <- testing(split)
+
+cat(glue("Training rows: {nrow(train_data)}, Validation rows: {nrow(valid_data)}\n"))
+
+# Recipe: aim to predict log_price
+rec <- recipe(log_price ~ room_type + minimum_nights + number_of_reviews + reviews_per_month +
+                days_since_last_review + no_reviews + calculated_host_listings_count + host_listing_count_cat +
+                availability_365 + high_availability + dist_to_downtown_km + latitude + longitude,
+              data = train_data) %>%
+  # Impute numeric missing values with median
+  step_impute_median(all_numeric(), -all_outcomes()) %>%
+  # If days_since_last_review is NA, create indicator and impute a large value (so models learn 'never reviewed')
+  step_mutate(days_since_last_review_na = if_else(is.na(days_since_last_review), 1L, 0L)) %>%
+  step_impute_median(days_since_last_review) %>%
+  # Convert character/factor to dummies
+  step_dummy(all_nominal(), -all_outcomes(), one_hot = TRUE) %>%
+  # to remove zero variance predictors such as 'days_since_last_review_na' and 'host_listing_count_cat_unknown'
+  step_zv(all_predictors()) %>%
+  # Center and scale numeric predictors
+  step_normalize(all_numeric(), -all_outcomes())
+
+# Prep recipe to inspect
+rec_prep <- prep(rec)
+juice(rec_prep) %>% select(1:10) %>% head()
+```
+
+**Comment:** We impute numerics with median because medians are robust to outliers. We add an indicator for missing `days_since_last_review` to allow the model to use the fact that a listing had no reviews. One-hot encoding is used for tree-based models this is harmless; `glmnet` will work with dummies as well.
+
+# 8. Save processed datasets for modeling
+
+```{r save-processed}
+# Apply recipe to entire training data (not including validation) but also save the prepped recipe
+train_processed <- juice(rec_prep)
+valid_processed <- bake(rec_prep, new_data = valid_data)
+
+# Save as RDS for downstream modeling
+write_rds(train_processed, "train_processed.rds")
+write_rds(valid_processed, "valid_processed.rds")
+saveRDS(rec_prep, "recipe_prepped.rds")
+
+cat("Processed datasets saved: train_processed.rds, valid_processed.rds, recipe_prepped.rds\n")
+```
+
+# 9. Quick baseline model check: linear regression on training/validation
+
+```{r baseline-model}
+# Linear regression using parsnip
+lm_spec <- linear_reg() %>%
+  set_engine("lm")
+
+lm_wf <- workflow() %>%
+  add_model(lm_spec) %>%
+  add_recipe(rec)
+
+# Fit on training data and evaluate on validation set
+lm_fit <- lm_wf %>% fit(data = train_data)
+
+# Predict on validation
+valid_preds <- predict(lm_fit, valid_data) %>% bind_cols(valid_data %>% select(log_price, price))
+
+# Compute RMSE on log scale and original price scale
+metrics_log <- rmse(valid_preds, truth = log_price, estimate = .pred)
+
+# Convert back from log and compute RMSE on original price
+valid_preds <- valid_preds %>% mutate(.pred_price = expm1(.pred))
+metrics_price <- rmse(valid_preds, truth = price, estimate = .pred_price)
+
+metrics_log
+metrics_price
+```
+
+# 10. Model Comparison and Tuning (ridge, lasso, RF, XGBoost)
+
+```{r}
+# Define 10-fold cross-validation on training data
+folds <- vfold_cv(train_data, v = 10, strata = price_q)
+
+# --- Metric set for comparison ---
+reg_metrics <- metric_set(rmse, rsq)
+
+# Define model specifications ------------------------------------------------
+
+# Ridge regression (L2 regularization)
+ridge_spec <- linear_reg(penalty = tune(), mixture = 0) %>%   # mixture = 0 → Ridge
+  set_engine("glmnet")
+
+ridge_wf <- workflow() %>%
+  add_model(ridge_spec) %>%
+  add_recipe(rec)
+
+ridge_grid <- grid_regular(penalty(range = c(-4, 0)), levels = 20)
+
+ridge_tune <- tune_grid(
+  ridge_wf,
+  resamples = folds,
+  grid = ridge_grid,
+  metrics = reg_metrics
+)
+
+ridge_best <- select_best(ridge_tune, metric = "rmse")
+ridge_final <- finalize_workflow(ridge_wf, ridge_best)
+
+# Lasso Regression
+lasso_spec <- linear_reg(penalty = tune(), mixture = 1) %>%   # mixture = 1 → Lasso
+  set_engine("glmnet")
+
+lasso_wf <- workflow() %>%
+  add_model(lasso_spec) %>%
+  add_recipe(rec)
+
+lasso_grid <- grid_regular(penalty(range = c(-4, 0)), levels = 20)
+
+lasso_tune <- tune_grid(
+  lasso_wf,
+  resamples = folds,
+  grid = lasso_grid,
+  metrics = reg_metrics
+)
+
+lasso_best <- select_best(lasso_tune, metric = "rmse")
+lasso_final <- finalize_workflow(lasso_wf, lasso_best)
+
+# =========================================================
+# Random Forest (ranger)
+# =========================================================
+
+rf_spec <- rand_forest(
+  mtry = tune(),
+  min_n = tune(),
+  trees = 500
+) %>%
+  set_engine("ranger", importance = "impurity") %>%
+  set_mode("regression")
+
+rf_wf <- workflow() %>%
+  add_model(rf_spec) %>%
+  add_recipe(rec)
+
+# Remove the outcome column to get only predictor columns
+predictors_processed <- train_processed %>% select(-log_price)
+
+# Now create a parameters object where mtry is finalized to the processed predictors
+
+rf_params <- parameters(
+  mtry = finalize(mtry(), predictors_processed),  # finalize mtry to the preprocessed predictor set
+  min_n()                                         # leave min_n as tunable
+)
+
+# Define tuning grid (20 random combinations)
+rf_grid <- grid_random(rf_params, size = 20)
+
+# Tune the model
+rf_tune <- tune_grid(
+  rf_wf,
+  resamples = folds,
+  grid = rf_grid,
+  metrics = reg_metrics
+)
+
+# Select best configuration
+rf_best <- select_best(rf_tune, metric = "rmse")
+
+# Finalize model
+rf_final <- finalize_workflow(rf_wf, rf_best)
+
+# =========================================================
+# XGBoost
+# =========================================================
+
+# Define XGBoost model with tunable parameters
+xgb_spec <- boost_tree(
+  trees = 500,
+  tree_depth = tune(),
+  learn_rate = tune(),
+  loss_reduction = tune(),
+  min_n = tune(),
+  sample_size = tune(),
+  mtry = tune()
+) %>%
+  set_engine("xgboost") %>%
+  set_mode("regression")
+
+# Combine recipe and model into a workflow
+xgb_wf <- workflow() %>%
+  add_model(xgb_spec) %>%
+  add_recipe(rec)
+
+# --- Define the parameter grid ---
+# We need to finalize mtry as before (it depends on # of predictors)
+train_processed <- juice(rec_prep)
+predictors_processed <- train_processed %>% select(-log_price)
+
+xgb_params <- parameters(
+  finalize(mtry(), predictors_processed),
+  tree_depth(),
+  learn_rate(),
+  loss_reduction(),
+  min_n(),
+  sample_prop(range = c(0.5, 1))  # specify range explicitly
+)
+
+# Random grid search (e.g., 30 combinations)
+set.seed(123)
+xgb_grid <- grid_random(xgb_params, size = 30)
+
+# --- Tune the model ---
+xgb_tune <- tune_grid(
+  xgb_wf,
+  resamples = folds,
+  grid = xgb_grid,
+  metrics = reg_metrics
+)
+
+# Select best model by RMSE
+xgb_best <- select_best(xgb_tune, metric = "rmse")
+xgb_final <- finalize_workflow(xgb_wf, xgb_best)
+
+
+# =========================================================
+# Fit all finalized models on the training data
+# =========================================================
+
+# Each *_final object is a finalized workflow; now fit them
+ridge_fit_final <- fit(ridge_final, data = train_data)
+lasso_fit_final <- fit(lasso_final, data = train_data)
+rf_fit_final    <- fit(rf_final, data = train_data)
+xgb_fit_final   <- fit(xgb_final, data = train_data)
+
+
+# =========================================================
+# Compare Models on Validation Set
+# =========================================================
+
+all_models <- list(
+  Ridge = ridge_fit_final,
+  Lasso = lasso_fit_final,
+  RandomForest = rf_fit_final,
+  XGBoost = xgb_fit_final
+)
+
+results <- map_dfr(names(all_models), function(name) {
+  wf <- all_models[[name]]
+  preds <- predict(wf, valid_data) %>%
+    bind_cols(valid_data %>% select(price, log_price))
+  preds <- preds %>% mutate(.pred_price = expm1(.pred))
+  
+  tibble(
+    Model = name,
+    RMSE_log = rmse(preds, truth = log_price, estimate = .pred)$.estimate,
+    RMSE_price = rmse(preds, truth = price, estimate = .pred_price)$.estimate
+  )
+})
+
+# View results
+results %>% arrange(RMSE_price)
+
+```
+
+As seen in the table above, of the models tested, Random Forest is currently the best-performing model in terms of predictive accuracy (lowest RMSE). It captures nonlinearities and interactions well
+XGBoost Slightly worse than RF but still strong
+Simpler linear models like lasso and ridge have highest bias
+Hence the best course of action would be to choose random forest as the final model, However there is a small chance that it may be overfitted on the training data and one of the other regressions may give a better RMSE with the test dataset, thereore we will generate predcitions with all 5 models to confirm which has a better RMSE
+
+# 11. Final Model and test predictions
+
+```{r}
+
+# Choose best model (Random Forest)
+best_model <- rf_fit_final
+
+# Fit on the *entire* training data (both train + validation combined)
+full_train <- bind_rows(train_data, valid_data)
+
+final_rf <- rf_final %>% fit(data = full_train)
+
+# Load test set to make predictions
+test_raw <- read_csv("test.csv")
+
+# Impute reviews_per_month for consistency with train
+test_raw <- test_raw %>%
+  mutate(reviews_per_month = if_else(number_of_reviews == 0 & is.na(reviews_per_month), 0, reviews_per_month))
+
+# Feature engineering for test
+test_fe <- test_raw %>%
+  # Convert types
+  mutate(
+    last_review = ymd(last_review),
+    room_type = as.factor(room_type),
+    host_id = as.character(host_id),
+    host_name = as.character(host_name),
+    name = as.character(name)
+  ) %>%
+  # Days since last review: if NA -> a large number (e.g. since dataset snapshot), or keep NA for separate indicator
+  mutate(days_since_last_review = as.numeric(difftime(Sys.Date(), last_review, units = "days"))) %>%
+  mutate(days_since_last_review = if_else(is.na(days_since_last_review), NA_real_, days_since_last_review)) %>%
+  # Create indicator for no reviews ever
+  mutate(no_reviews = if_else(number_of_reviews == 0, 1L, 0L)) %>%
+  # Host listing count buckets
+  mutate(host_listing_count_cat = case_when(
+    calculated_host_listings_count == 1 ~ "single",
+    calculated_host_listings_count %in% 2:3 ~ "small",
+    calculated_host_listings_count %in% 4:10 ~ "multi",
+    calculated_host_listings_count > 10 ~ "super",
+    TRUE ~ "unknown"
+  )) %>%
+  mutate(host_listing_count_cat = factor(host_listing_count_cat, 
+                                          levels = c("single", "small", "multi", "super", "unknown"))) %>%
+  # Availability binary flag
+  mutate(high_availability = if_else(availability_365 > 180, 1L, 0L))
+
+# Distance to downtown (haversine) - expects lon, lat in degrees
+test_fe <- test_fe %>%
+  mutate(dist_to_downtown_m = distHaversine(cbind(longitude, latitude), chi_center),
+         dist_to_downtown_km = dist_to_downtown_m / 1000)
+
+## --------------------------------------------------------------
+##  CREATE SUBMISSION FILES FOR ALL MODELS
+## --------------------------------------------------------------
+
+# List of all fitted workflows
+all_fits <- list(
+  lm        = lm_fit,           # from section 9 (baseline linear model)
+  ridge     = ridge_fit_final,
+  lasso     = lasso_fit_final,
+  rf        = rf_fit_final,
+  xgboost   = xgb_fit_final
+)
+
+# Function that takes a fitted workflow and returns a submission tibble
+make_submission <- function(fit_obj, model_name) {
+  predict(fit_obj, test_fe) %>%
+    mutate(price = expm1(.pred)) %>%          # back-transform
+    select(price) %>%
+    bind_cols(test_fe %>% select(ID)) %>%
+    select(ID, price) %>%
+    write_csv(paste0("submission_", model_name, ".csv"))
+  
+  cat(sprintf("submission_%s.csv created\n", model_name))
+}
+
+# Generate all five files
+walk2(all_fits, names(all_fits), make_submission)
+
+cat("\nAll 5 submission files are ready in your project folder!\n")
+
+
+
+```
+

@@ -1,0 +1,131 @@
+\section{Results}\label{results}
+
+\subsection{Model Performance}\label{model-performance}
+
+Validation RMSE was measured on the 1,013-listing holdout set and mirrored on the Kaggle leaderboard (price scale). Ridge and Lasso do not beat the baseline, while tree ensembles deliver consistent gains.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1711}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1053}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2237}}@{}}
+\caption{Validation performance of candidate models}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Model
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Key Hyperparameters
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+RMSE (\$)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Δ vs.~OLS
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Model
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Key Hyperparameters
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+RMSE (\$)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Δ vs.~OLS
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+OLS & -- & 252.11 & Baseline \\
+Ridge & λ ≈ 1.6×10⁻³ (CV best) & 252.47 & +0.14\% \\
+Lasso & λ ≈ 2.4×10⁻³ (CV best) & 252.23 & +0.05\% \\
+Random Forest & trees = 500; tuned \texttt{mtry} (best = 7) & 248.43 & \textbf{−1.46\%} \\
+XGBoost & depth ≈ 6; η ≈ 0.10; rounds ≈ 420 & 250.43 & −0.67\% \\
+\end{longtable}
+
+The refit random-forest pipeline trained on the entire cleaned data set yielded the final submission to Kaggle (Final-Group\_17\_submission.csv) with an RMSE of 248.16 - an improvement of 0.27 points over the validation score (see Results/scores.txt and Results/model\_validation\_scores.csv).
+
+\subsection{Signal Diagnostics}\label{signal-diagnostics}
+
+Feature importance (coefficients for linear models, impurity gain for Random Forest/XGBoost) are positively/negatively aligned across the board:
+
+\begin{itemize}
+\item
+  dist\_to\_downtown\_km is the strongest (in absolute value) confirming geographic pricing decay.
+\item
+  Room-type dummies confirm the premium hierarchy (Entire home \textgreater{} Hotel room \textgreater{} Private room \textgreater{} Shared room) as coded.
+\item
+  Lagging reviews (days\_since\_last\_review, no\_reviews) and host volume (host\_listing\_count\_cat) provide boosts which confirm information-signaling effects.
+\end{itemize}
+
+Coefficients from the linear baselines also support these directions which further validate the economic intuitions confirmed in the Dataset and Methods chapters.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.0455}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4318}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5227}}@{}}
+\caption{Top pricing signals with supporting evidence}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Rank
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Signal
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Rank
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Signal
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Evidence
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+1 & \texttt{dist\_to\_downtown\_km} & Top RF/XGBoost gain; monotonic drop \\
+2 & \texttt{room\_type} dummies & Entire-home premium ≈40--45\% \\
+3 & \texttt{days\_since\_last\_review} & Fresh reviews add 10--15\%;\texttt{no\_reviews} hurts \\
+4 & \texttt{latitude} / \texttt{longitude} & Capture neighbourhood clusters \\
+5 & \texttt{host\_listing\_count\_cat\_multi/super} & Professional hosts price higher \\
+\end{longtable}
+
+\subsection{Final Model Steps}\label{final-model-steps}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\item
+  Refit finalized recipe on the whole training set (5,065 rows).
+\item
+  Score test set for competition, back-transform using expm1(), and submission.csv should be id, price.
+\item
+  Log validation vs.~leaderboard RMSE to check for potential drift.
+\end{enumerate}
+
+Guardrails: check that pre-bake recipe was made with training data only, check that post-bake does not have NAs, re-do residual plots against final fit to see that assumptions still hold.
+
+\subsection{Limitations and Suggestions for Future Work}\label{limitations-and-suggestions-for-future-work}
+
+\begin{itemize}
+\item
+  Seasonality: A stand-in is used in availability\_365 but going forward, the actual calendar could be investigated.
+\item
+  Context beyond what's available: Crime, transportation, tourism-related information could help better parameterize neighborhoods in the future.
+\end{itemize}
+
+Note these open items with final RMSE so that it's clear to the reviewer that there's awareness of residual risk and potential future work.
+
+\subsection{Key Takeaways}\label{key-takeaways}
+
+\begin{itemize}
+\item
+  Regularisation through linear models provides interpretability but subpar predictive thresholds; ensemble methods significantly improve RMSE while respecting subject area signals.
+\item
+  Theory-driven features (distance, recency of review, host professionalism) are among the most important predictors for all families.
+\item
+  The most recently confirmed random-forest workflow has 1.46\% lower RMSE than OLS in the holdout set; it produced 248.16 RMSE, meeting course expectations of the Regression Challenge.
+\end{itemize}

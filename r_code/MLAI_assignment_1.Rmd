@@ -1,0 +1,317 @@
+---
+title: MLAI_Assignment_1
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+Overview
+
+This R Markdown document performs a thorough exploratory data analysis (EDA), data cleaning, and feature engineering on the provided Airbnb training dataset. It uses the tidyverse ecosystem and tidymodels for a reproducible pipeline. The goal is to prepare a clean, enriched dataset for predictive modeling (price regression).
+
+```{r setup, message=FALSE, warning=FALSE}
+# Load packages
+
+library(tidyverse)
+library(lubridate)
+library(janitor)
+library(tidymodels)
+library(glue)
+library(knitr)
+library(kableExtra)
+library(geosphere) # For distance calculation for distHaversine
+library(rsample)
+library(recipes)
+
+# Set seed for reproducibility
+set.seed(12345)
+
+# Print session info header for reproducibility
+sessionInfo()
+```
+
+# 1. Load data
+
+```{r load-data}
+# Read the training data (change path if necessary)
+train_raw <- read.csv("train.csv")
+
+
+# Quick glimpse
+glimpse(train_raw)
+
+# Show number of rows / columns
+cat(glue("Rows: {nrow(train_raw)}, Columns: {ncol(train_raw)}\n"))
+```
+
+# 2. Initial data checks & descriptive statistics
+
+```{r initial-checks}
+# Check for duplicates by id
+dups <- train_raw %>% group_by(ID) %>% filter(n() > 1) %>% ungroup()
+cat(glue("Duplicate rows by id: {nrow(dups)}\n"))
+
+# Missing value summary
+missing_summary <- train_raw %>%
+  summarize_all(~ sum(is.na(.))) %>%
+  gather(variable, missing) %>%
+  arrange(desc(missing))
+
+kable(missing_summary, caption = "Missing values by variable") %>%
+  kable_styling(full_width = F)
+
+# Summary of numeric variables
+train_raw %>% select_if(is.numeric) %>% summary()
+```
+
+**Comment:** at this stage we inspect missingness, duplicates, and numeric summaries to decide on imputation and outlier handling strategies.
+
+# 3. Exploratory visualization
+
+```{r eda-plots, fig.width=8, fig.height=6}
+# Distribution of price (raw)
+train_raw %>%
+  ggplot(aes(x = price)) +
+  geom_histogram(bins = 60) +
+  labs(title = "Distribution of price (raw)", x = "price", y = "count")
+
+# Price distribution on log scale (helps with skewness)
+train_raw %>%
+  ggplot(aes(x = log1p(price))) +
+  geom_histogram(bins = 60) +
+  labs(title = "Distribution of log(price + 1)", x = "log(price + 1)")
+
+# Compute mean and standard deviation of price
+price_mean <- mean(train_raw$price, na.rm = TRUE)
+price_sd   <- sd(train_raw$price, na.rm = TRUE)
+
+# Filter out listings with price greater than mean + 2*sd
+train_raw <- train_raw %>%
+  filter(price <= price_mean + 2 * price_sd)
+
+# Print how many rows were removed
+cat(glue("Removed {5118 - nrow(train_raw)} outlier rows (price > mean + 2 SD)\\n"))
+
+
+# Price by room_type (boxplot) — helps see group differences
+train_raw %>%
+  filter(!is.na(room_type)) %>%
+  ggplot(aes(x = room_type, y = price)) +
+  geom_boxplot() +
+  coord_flip() +
+  labs(title = "Price by room type", y = "price")
+
+# Scatter of price across geographic coordinates
+train_raw %>%
+  ggplot(aes(x = longitude, y = latitude, color = price)) +
+  geom_point(alpha = 0.7) +
+  scale_color_viridis_c() +
+  labs(title = "Geographic spread of listings colored by price")
+```
+
+**Comment:** Price is usually heavily right-skewed (few expensive listings). Log-transforming the target often improves model performance and makes errors more homoscedastic.
+
+# 4. Missingness diagnosis & decisions
+
+```{r missing-diagnosis}
+# Show rows with missing last_review or reviews_per_month
+train_raw %>% select(ID, number_of_reviews, reviews_per_month, last_review) %>%
+  filter(is.na(reviews_per_month) | is.na(last_review)) %>%
+  slice_head(n = 10)
+
+# Decide: if number_of_reviews == 0 then reviews_per_month should be 0; otherwise impute
+train_raw <- train_raw %>%
+  mutate(reviews_per_month = if_else(number_of_reviews == 0 & is.na(reviews_per_month), 0, reviews_per_month))
+
+# Count remaining missing
+train_raw %>% summarize_all(~ sum(is.na(.))) %>% gather(v, m) %>% arrange(desc(m)) %>% kable()
+```
+
+**Comment:** We impute `reviews_per_month` as 0 for listings with zero reviews. Other missing values (e.g., `last_review`) will be handled in feature engineering (converted to recency, NA means never reviewed).
+
+# 5. Outlier handling for price & transforms
+
+```{r outliers}
+# Examine percentiles for price after removing outliers
+price_pcts <- quantile(train_raw$price, probs = c(0, 0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99, 1), na.rm = TRUE)
+price_pcts
+
+# We'll create a log_price target for modeling. We will also create a clipped price for EDA if needed.
+#train_raw <- train_raw %>%
+#  mutate(price_clipped = pmin(price, quantile(price, 0.99, na.rm = TRUE)))
+
+# Visual of clipped vs raw
+#train_raw %>%
+ # ggplot(aes(x = price, y = price_clipped)) +
+  #geom_point(alpha = 0.4) +
+  #labs(title = "Clipped price (99th percentile) vs raw price")
+```
+
+# 6. Feature engineering
+
+We create a set of features that are plausibly predictive of price:
+
+* `log_price` — natural log of price + 1 (main modeling target).
+* `days_since_last_review` — recency of reviews (useful signal).
+* `reviews_per_month` already present (imputed).
+* `host_listing_count_cat` — categorical bucket of `calculated_host_listings_count`.
+* `availability_flag` — high availability vs low (indicator).
+* `dist_to_downtown_km` — haversine distance to Chicago city centre (latitude 41.8781, longitude -87.6298).
+
+```{r feature-engineering}
+# Coordinates for Chicago city center (approx)
+chi_center <- c(-87.6298, 41.8781) # (lon, lat)
+
+
+train_fe <- train_raw %>%
+# Convert types
+mutate(
+last_review = ymd(last_review),
+room_type = as.factor(room_type),
+host_id = as.character(host_id),
+host_name = as.character(host_name),
+name = as.character(name)
+) %>%
+# Create log target
+mutate(log_price = log1p(price)) %>%
+# Days since last review: if NA -> a large number (e.g. since dataset snapshot), or keep NA for separate indicator
+mutate(days_since_last_review = as.numeric(difftime(Sys.Date(), last_review, units = "days"))) %>%
+mutate(days_since_last_review = if_else(is.na(days_since_last_review), NA_real_, days_since_last_review)) %>%
+# Create indicator for no reviews ever
+mutate(no_reviews = if_else(number_of_reviews == 0, 1L, 0L)) %>%
+# Host listing count buckets
+mutate(host_listing_count_cat = case_when(
+calculated_host_listings_count == 1 ~ "single",
+calculated_host_listings_count %in% 2:3 ~ "small",
+calculated_host_listings_count %in% 4:10 ~ "multi",
+calculated_host_listings_count > 10 ~ "super",
+TRUE ~ "unknown"
+)) %>%
+mutate(host_listing_count_cat = factor(host_listing_count_cat, levels = c("single", "small", "multi", "super", "unknown"))) %>%
+# Availability binary flag
+mutate(high_availability = if_else(availability_365 > 180, 1L, 0L))
+
+# Distance to downtown (haversine) - expects lon, lat in degrees
+train_fe <- train_fe %>%
+mutate(dist_to_downtown_m = distHaversine(cbind(longitude, latitude), chi_center),
+dist_to_downtown_km = dist_to_downtown_m / 1000)
+
+
+# Quick check on engineered features
+train_fe %>% select(ID, price, log_price, no_reviews, days_since_last_review, host_listing_count_cat, high_availability, dist_to_downtown_km) %>%
+slice_sample(n = 10) %>% kable()
+
+
+# Visual: price vs distance
+train_fe %>%
+ggplot(aes(x = dist_to_downtown_km, y = log1p(price))) +
+geom_point(alpha = 0.4) +
+geom_smooth(method = "loess") +
+labs(title = "Log price vs distance to downtown", x = "distance (km)", y = "log(price+1)")
+```
+
+**Justification:** Distance to downtown is often important in urban listing price prediction. Host listing counts capture host professionalism. Recency of reviews often correlates with demand and reliability.
+
+# 7. Create modeling recipe (tidymodels) — preprocessing steps
+
+We build a recipe that handles missing data imputation, dummy encoding of factors, interactions/polynomials (if desired), and normalization.
+
+```{r recipe}
+# Create a factor of room_type and host_listing_count_cat already done
+
+# Optionally create a price quartile for stratified splitting (not used as predictor)
+train_fe <- train_fe %>% mutate(price_q = ntile(price, 4))
+
+# Split 80/20 using initial_split with stratification by price quartile to preserve distribution
+split <- initial_split(train_fe, prop = 0.8, strata = price_q)
+train_data <- training(split)
+valid_data <- testing(split)
+
+cat(glue("Training rows: {nrow(train_data)}, Validation rows: {nrow(valid_data)}\n"))
+
+# Recipe: aim to predict log_price
+rec <- recipe(log_price ~ room_type + minimum_nights + number_of_reviews + reviews_per_month +
+                days_since_last_review + no_reviews + calculated_host_listings_count + host_listing_count_cat +
+                availability_365 + high_availability + dist_to_downtown_km + latitude + longitude,
+              data = train_data) %>%
+  # Impute numeric missing values with median
+  step_impute_median(all_numeric(), -all_outcomes()) %>%
+  # If days_since_last_review is NA, create indicator and impute a large value (so models learn 'never reviewed')
+  step_mutate(days_since_last_review_na = if_else(is.na(days_since_last_review), 1L, 0L)) %>%
+  step_impute_median(days_since_last_review) %>%
+  # Convert character/factor to dummies
+  step_dummy(all_nominal(), -all_outcomes(), one_hot = TRUE) %>%
+  # Center and scale numeric predictors
+  step_normalize(all_numeric(), -all_outcomes())
+
+# Prep recipe to inspect
+rec_prep <- prep(rec)
+juice(rec_prep) %>% select(1:10) %>% head()
+```
+
+**Comment:** We impute numerics with median because medians are robust to outliers. We add an indicator for missing `days_since_last_review` to allow the model to use the fact that a listing had no reviews. One-hot encoding is used for tree-based models this is harmless; `glmnet` will work with dummies as well.
+
+# 8. Save processed datasets for modeling
+
+```{r save-processed}
+# Apply recipe to entire training data (not including validation) but also save the prepped recipe
+train_processed <- juice(rec_prep)
+valid_processed <- bake(rec_prep, new_data = valid_data)
+
+# Save as RDS for downstream modeling
+write_rds(train_processed, "train_processed.rds")
+write_rds(valid_processed, "valid_processed.rds")
+saveRDS(rec_prep, "recipe_prepped.rds")
+
+cat("Processed datasets saved: train_processed.rds, valid_processed.rds, recipe_prepped.rds\n")
+```
+
+# 9. Quick baseline model check: linear regression on training/validation
+
+```{r baseline-model}
+# Linear regression using parsnip
+lm_spec <- linear_reg() %>%
+  set_engine("lm")
+
+lm_wf <- workflow() %>%
+  add_model(lm_spec) %>%
+  add_recipe(rec)
+
+# Fit on training data and evaluate on validation set
+lm_fit <- lm_wf %>% fit(data = train_data)
+
+# Predict on validation
+valid_preds <- predict(lm_fit, valid_data) %>% bind_cols(valid_data %>% select(log_price, price))
+
+# Compute RMSE on log scale and original price scale
+metrics_log <- rmse(valid_preds, truth = log_price, estimate = .pred)
+
+# Convert back from log and compute RMSE on original price
+valid_preds <- valid_preds %>% mutate(.pred_price = expm1(.pred))
+metrics_price <- rmse(valid_preds, truth = price, estimate = .pred_price)
+
+metrics_log
+metrics_price
+```
+
+**Comment:** This is a simple baseline. We'll later compare ridge, lasso, random forest, and xgboost with careful CV and hyperparameter tuning.
+
+# 10. Next steps (modeling plan brief)
+
+1. Fit regularized linear models (ridge, lasso) using `glmnet` via tidymodels: tune lambda via CV.
+2. Fit tree-based models: regression tree, random forest (ranger) and XGBoost with hyperparameter tuning using 10-fold CV.
+3. Compare models by RMSE on the validation set (and by CV results).
+4. Optionally build an ensemble (stack) if it improves performance.
+5. Train the final chosen model on *the whole training set* (full 5,118 rows) and predict for the professor's test set CSV.
+
+# Appendix: Notes & reproducibility
+
+* This R Markdown is intentionally verbose and heavily commented to satisfy the course requirement of explaining each choice.
+* All random seeds are set to ensure reproducibility.
+* To knit to PDF: ensure a LaTeX engine is available (e.g., TinyTeX). To knit to HTML, install required packages and click Knit -> Knit to HTML.
+
+---
+
+*End of EDA & feature engineering R Markdown. Proceed to model training and hyperparameter tuning in the next document/section.*
+

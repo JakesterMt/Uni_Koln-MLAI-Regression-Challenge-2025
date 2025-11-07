@@ -1,0 +1,560 @@
+
+Introduction
+Regression analysis is mostly used for two purposes. First, regression analysis is openly used for prediction
+and forecasting. On the other hand, in some situations regression analysis can also be used to identify some
+relationships between variables including the independent and dependent variables. The task performed
+in this study is regression analysis, a statistical technique which is used to model and predict continuous
+numerical outcomes, where the goal is to predict a continuous numerical value based on input data. In this
+study, we aim to build a regression model to predict Airbnb prices in Chicago. By accurately predicting
+prices, we can provide valuable insights for both airbnb hosts and guests, allowing them to make informed
+decisions. This study can also help to investigate the key features that influence airbnb prices, which has
+broader implications for understanding real estate market dynamics and investment strategies. To ensure a
+clean dataset, the first step is to investigate the different variables and their relationships with the target
+variable. This process involves removing missing and unnecessary values from the data set. For the task of
+predicting the target values, we used seven models of regression including linear regression, Lasso Regression,
+Ridge Regression, Random Forest, XGBOOST, Gradient Boosting and Support Vector Regression, which
+will be discussed in the methods chapter. Finally, the results are compared and evaluated using the Root
+Mean Square Error (RMSE).
+
+Dataset
+Data Cleaning
+In the initial section of the preprocessing, Airbnb dataset contains the two initial files i.e. Test and Training
+data set to perform data cleaning. Our analysis will be performed on the base file i.e. training data set
+containing 5118 observations with 15 variables. The importance of data quality in any data analysis project
+cannot be overstated. The number of missing values as well as any duplicates in each column is first
+calculated. Upon analyzing, there were two columns i.e ‘last review’ and ‘reviews per month’ with 475
+missing values in each. To ensure data integrity, missing values in specific columns, such as ‘last_review,’
+are replaced with the initial date, and ‘reviews_per_month’ is set to 0, as the corresponding field ‘number
+of reviews’ is represented as 0. Since, a significant majority of the ‘price’ variable is below 8000 per month
+and that values above 8000 are rare outliers, it can be justified as a data cleansing step to remove extreme
+outliers that may skew analysis and modeling results. After data cleaning, the training data set shows 5111
+observations of 15 variables. To enhance the analysis, the introduction of new variables based on the existing
+data is undertaken. This process involves the creation of variables that capture additional information about
+the dataset. For instance, the extraction of the ‘month’ and ‘year’ from the ‘last_review’ column, providing
+a temporal dimension to the analysis, is performed. Hosts are categorized into ‘New,’ ‘Experienced,’ or
+‘Superhost’ based on their calculated host listing counts. Additionally, reviews are classified as ‘Weekday’
+or ‘Weekend,’ and months are categorized into seasons like ‘Spring,’ ‘Summer,’ ‘Fall,’ and ‘Winter.’ These
+new variables serve to enrich the dataset and provide valuable insights into exploratory data analysis and
+host-related trends.
+To further enrich the dataset with new information, two new variables were created: Gender and crime.
+Gender is a dummy Variable, created by matching female first names from the Popular_Baby_Names
+dataset. A value of 1 for Gender indicates that the corresponding host_name was given as a girl’s name in
+the US between 2011 and 2019. The idea behind this was to investigate whether female or gender-specific
+names could have an impact on pricing (cf. Loïs Hardonk, 2020). Secondly, crime was introduced as a new
+variable, where crime statistics (cf. Chicago Police Department, 2022) were linked to local authority areas
+(neighbourhoods) and included in the dataset as a numerical variable. The intention behind this addition
+is to explore whether neighbourhoods with higher crime rates have lower Airbnb prices compared to “safer”
+neighbourhoods.
+The verification of data consistency, a crucial element of accurate analysis, is undertaken. This step is crucial
+as it ensures that all variables are in the appropriate numeric format, which is essential for subsequent
+2
+
+analysis and modeling. By verifying data types, data integrity is maintained, and readiness for advanced
+data exploration is ensured.
+
+Correlation Analysis
+Firstly, to get a general overview of the data, a summary table was created to invesigate the general metrics
+like the mean and sd of the numeric variables which can be seen in the first table. Also the correlation
+between the different independent variables and the target variable was calculatad, as shown in the second
+table.
+##
+mean
+sd
+max min
+## price
+141.049697 176.726182 3690.0000 10
+## minimum_nights
+7.452358
+23.549698 500.0000
+1
+## number_of_reviews
+52.706711
+71.585666 632.0000
+0
+## reviews_per_month
+1.589425
+1.740899
+32.4300
+0
+## calculated_host_listings_count
+9.283506
+26.505356 205.0000
+1
+## availability_365
+166.730777 139.420245 365.0000
+0
+## crime
+2763.623166 1707.650529 5838.0000 102
+## month_listed
+32.634493
+20.301347 140.5694
+1
+##
+Variable Correlation
+## 1
+crime 0.125369247
+## 2
+ID 0.026715077
+## 3
+host_id 0.009109029
+## 4
+latitude 0.053563341
+## 5
+longitude 0.088096313
+## 6
+price 1.000000000
+## 7
+minimum_nights 0.005728962
+## 8
+number_of_reviews -0.114672564
+## 9
+reviews_per_month -0.133702410
+## 10 calculated_host_listings_count 0.000318095
+## 11
+availability_365 0.050363332
+The Room Type variable within the dataset classifies accommodations into different categories, such as
+“Whole Apartment,” “Private Room,” “Hotel Room,” or “Shared Room” and therefor was classified as a
+categorial variable for our analysis. To include the room type, it has to be converted into a numeric variable
+in a following section.
+The Latitude variable in the dataset exhibits a modest correlation of 0.053 with pricing, highlighting a
+subtle geographical influence on accommodation costs.
+The Longitude variable in the dataset reveals a correlation of 0.088 with pricing data, indicating a discernible geographical impact on accommodation costs, just like latitude.
+The Availability_36 variable, indicating the number of days a room is available in a year, correlates at
+0.0391869 with pricing, revealing a nuanced link between supply and demand dynamics and accommodation
+costs.
+The Number of Reviews is a numeric variable having -0.114 correlation with price. It indicates the total
+customer feedback received.
+Reviews per month, reflecting monthly review frequency, displays a notable correlation of -0.0753718 with
+pricing. This insight underscores the impact of guest feedback on accommodation costs.
+Minimum nights, a dataset variable with a correlation of 0.005 with pricing, represents the minimum
+number of nights required for booking accommodations.
+3
+
+Host.id, with a correlation of 0.009 with pricing, denotes the unique identifier for hosts. Even if there were
+no specific information on how host IDs are assigned, they are retained in the dataset due to their potential
+correlation with pricing. It is possible that the way in which host IDs are assigned could affect pricing. For
+example, if host IDs are assigned sequentially over time, hosts that registered a long time ago may have lower
+host IDs than hosts that registered more recently. So these difference in host ids could lead to differences in
+their knowledge of pricing strategies.
+The code proceeds to perform correlation analysis between variables using a heatmap (see Figure 1). Before
+constructing the heatmap, the character columns are converted into numeric variables, and unnecessary
+columns are dropped. Here are the key findings from the correlation analysis: The correlation heatmap
+displays the relationships between different numeric variables. It highlights variables that are highly correlated with each other, such as “host experience rating” with “host listing count,” “year” with “reviews per
+month,” and so on. The target variable, “Price,” is assessed for its correlation with other variables. It is
+found that there is almost no linear correlation between price and “ID”, “host ID”, “calculated host listing
+count” and “month”. However, variables such as “Longitude” and “Latitude” show a fair correlation with
+price, indicating that these factors might impact satisfaction positively. Surprisingly, variables like “weekend/weekdays”, “reviews”, and “room type” are negatively correlated with price, meaning that the people
+will tend to utilize the hotel rooms more on weekends by giving high reviews leading to decrease in price,
+other things remaining the same.
+
+Figure 1: Correlation Heatmap
+
+Exploratory Data Analysis
+To get a more specific overview about some categorial variables some additional plots were created to
+investigate a potential correlation between different variables.
+In this bar plot chart (Figure 2), the distribution of Airbnb reviews over the months of the year is aimed
+to be understood, with differentiation made between weekdays and weekends. The variable was categorized
+for each review based on the day of the week when it was conducted. “Weekend” was assigned to reviews
+that had taken place on Saturday or Sunday, while “Weekday” was assigned to those conducted on other
+days of the week. To visualize the distribution of reviews, we employed a bar chart. In the above chart,
+the x-axis represents the months of the year, and the y-axis represents the count of reviews. It reveals that
+the number of reviews fluctuates throughout the year. In August and September people tend to visit more
+than other months thus increasing the number of reviews. However, reviews in summer weekends tends to
+be more frequent than those on weekdays.
+
+Count Comparison for Weekdays and Weekends
+
+Figure 3: Boxplot for Price by Room Type
+
+Price Analysis
+First, the target variable “price” was analysed to see if it followed any particular distribution. The distribution plot (Figure 4) shows the data on a logarithmic x-axis, showing a similarity to a normal distribution.
+The highest peak is close to 100, suggesting that prices for Airbnb accommodation are likely to be distributed
+similar to a log-normal distribution. This implies that the logarithms of prices follow a normal distribution,
+which is a common pattern when dealing with price data due to the exponential nature of price volatility
+(ct. Rusakov et al., 2015). This implies that, when making predictions, it would be advisable to apply a logarithmic transformation to the target variable ‘price’ in order to make it more consistent with the observed
+distribution.
+To ensure that there was a statistically significant relationship, an ANOVA test was performed to confirm
+the correlation. To test the relationship between price and the categorical variable ‘neighbourhood’, another
+ANOVA test was performed and the results also confirmed that price is also dependent on neighbourhood.
+The variable “name” was not included in the analysis so far because there was no obvious structure to
+categorise it. In order to be able to use the variable ‘host_name’, a dummy variable (Gender) was created
+as described in the chapter Data Cleaning.
+
+Figure 4: Price Distribution
+
+Methods
+Preparing the data to fit the Regression models
+The first thing when building a regression model is to decide which undependend variables are the best
+for predicting the price. While there may be many variables available for prediction, the trade-off between
+complexity and bias must be considered when deciding which independent variables to include. Using a
+larger number of variables increases the risk of overfitting the model. Therefore, not all potential variables
+were included in the training of the regression models. In the following code, these selected variables that
+will be used for prediction are stored in the “features” vector.
+The next step is to split the data in test and training sets to be able to evaluate the models performance
+by the RMSE. The The RMSE measures the predictive accuracy of the model by measuring the differences
+between predicted and actual values. A lower RMSE indicates a better fit of the model to the data. RMSE
+calculates these differences by taking the square of the errors, averaging them and then taking the square
+root of the result. Because the provided data was already split in a test and training dataset, it was not
+necerssary split further to use as many observations as possible to reduce overfitting.
+
+Linear Model
+As a first way to predict the prices in the testing dataset, a linear model was used, because the EDA of
+the given variables indicates a (linear) correlation between these independent variables and the dependent
+variable (the price). The goal was to find the best fitting linear relationship, validated through the error
+between the predicted and actual values. For this purpose, a linear regression model was trained with all
+numeric variables available to assign a unique regression coefficient for each of these variables, minimising
+the Root Mean Squared Error (RMSE) between predicted and actual prices.
+
+
+# Train the linear regression model
+model <- lm(y_train ~ ., data = as.data.frame(cbind(X_train, y_train)))
+# Make predictions on the validation set
+lm_preds <- exp(predict(model, newdata = as.data.frame(X_test)))
+
+# Transform back using exp
+
+# Create a data frame for the submission
+submission <- data.frame(ID = test_data$ID, price = lm_preds)
+# Write the submission data frame to a CSV file
+write.csv(submission, file = "submission_lr.csv", row.names = FALSE)
+
+Lasso Regression
+Secondly, a lasso regression was performed by adding a regularisation term to the linear regression model,
+which adds a penalty term based on the absolute values of the regression coefficients. The goal was to
+select a subset of the most important features while pushing less relevant features toward zero to prevent
+overfitting. For this purpose, the control parameter lambda had to be selected. It controls the strength
+of the regularisation applied to the model. The higher the value of lambda, the more penalty is imposed
+on non-zero coefficients. This increased penalty forces more variables to have their coefficients exactly set
+to zero, effectively removing them from the model. The purpose of reducing the number of variables is
+to simplify and therefore reduce the complexity of the model, reducing the risk of overfitting. The higher
+lambda gets, the more variables are dropped, because it introduces a higher penalty for variables that are not
+zero. To choose the optimal lambda, cross validation was used, where different lambda values were tested.
+The lambda that gives the best trade-off between model complexity and prediction accuracy is then selected.
+# Define lambda values for Lasso regression
+lambda <- 10ˆseq(10, -2, length = 100)
+# Fit the lasso regression model
+lasso_mod <- cv.glmnet(X_train_mat, y_train, alpha = 1, lambda = lambda)
+# Use cross-validation to find the optimal value of lambda
+optimal_lambda_lasso <- lasso_mod$lambda.min
+# Fit the lasso regression model with the optimal lambda
+lasso_mod <- glmnet(X_train_mat, y_train, alpha = 1, lambda = optimal_lambda_lasso)
+# Make predictions on the test set
+lasso_preds <- exp(predict(lasso_mod, newx = X_test_mat, s = optimal_lambda_lasso))
+# Create a data frame for the submission
+submission_lasso <- data.frame(ID = test_data$ID, price = lasso_preds )
+colnames(submission_lasso)[2] <- "price"
+# Write the submission data frame to a CSV file
+write.csv(submission_lasso, file = "submission_lasso.csv", row.names = FALSE)
+
+Ridge Regresison
+For the next model, a ridge regression was implemented which is very similar to the lasso regression. The
+main difference is that in ridge regression, the penalty term is based on the squares of the coefficients, so the
+
+coefficients can become very low but never exactly zero and therefore not be eliminated. This means that
+there were no features dropped, even if they seem to be not relevant in the lasso. Furthermore, the same
+lambda and same cross validation methods as in lasso regression were used for ridge regression.
+# Choose lambda
+lambda <- 10ˆseq(10, -2, length = 100)
+# Train the Ridge model using cross-validation
+ridge_mod_cv <- cv.glmnet(X_train_mat, y_train, alpha = 0, lambda = lambda)
+# Find the optimal lambda based on cross-validation
+optimal_lambda <- ridge_mod_cv$lambda.min
+# Train Ridge model with optimal lambda on the full training data
+ridge_mod <- glmnet(X_train_mat, y_train, alpha = 0, lambda = optimal_lambda)
+# Make predictions on the validation dataset (still in log)
+ridge_test_preds_log <- predict(ridge_mod, newx = X_test_mat)
+# Transform predictions back to the original scale
+ridge_preds <- exp(ridge_test_preds_log)
+# Create a data frame for the submission
+submission_ridge <- data.frame(ID = test_data$ID, price = ridge_preds)
+colnames(submission_ridge)[2] <- "price"
+# Write the submission data frame to a CSV file
+output_file <- paste("submission_ridge.csv")
+write.csv(submission_ridge, file = output_file, row.names = FALSE)
+
+Random Forest
+For the next model, a Random Forest model was used. Random Forest is a powerful machine learning
+algorithm that belongs to the class of ensemble methods. It involves fitting numerous decision trees on
+various sub-samples of the dataset and uses averaging to improve the predictive accuracy and control overfitting. In this code snippet, a Random Forest model is trained using the training data. The randomForest
+function is used to fit the model, where X_train_part are the predictors and y_train_part is the target
+variable. The number of trees (ntree) in the forest is set to 100. Predictions are then made on the validation
+set using the predict function. The Root Mean Square Error (RMSE) between the predicted and actual
+values is calculated as a measure of prediction error. Finally, predictions are made on the test set using
+the trained Random Forest model. These predictions can be used for further analysis or evaluation of the
+model’s performance.
+# Fit the Random Forest model
+rf_mod <- randomForest(x = X_train, y = y_train, ntree = 100)
+# Make predictions on the validation set
+rf_preds <- exp(predict(rf_mod, newdata = X_test))
+# Make predictions on the test set
+test_predictions_rf <- predict(rf_mod, newdata = X_test)
+test_predictions_rf <- exp(test_predictions_rf)
+
+9
+
+# Create a data frame for the submission
+submission_rf <- data.frame(ID = test_data$ID, price = test_predictions_rf)
+# Write the submission data frame to a CSV file
+write.csv(submission_rf, file = "submissionfinal_rf1.csv", row.names = FALSE)
+
+XGBoost
+For the next model, an XGBoost approach was implemenzed. XGBoost is a decision-tree-based ensemble
+Machine Learning algorithm that uses a gradient boosting framework. It’s a powerful and versatile tool
+known for its speed and performance which is heavily applicable in practice. The XGBoost model is trained
+using the training data. The xgb.train function is used to fit the model, where dtrain is the training data
+in xgb.DMatrix format and params are the parameters for the model. Predictions are then made on the
+validation set using the predict function. The Root Mean Square Error (RMSE) between the predicted and
+actual values is calculated as a measure of prediction error. Lastly, predictions are made on the test set
+using the trained XGBoost model. These predictions can be used for further analysis or evaluation of the
+model’s performance.
+# Define parameters for the xgboost model
+params <- list(
+objective = "reg:squarederror",
+eta = 0.1,
+max_depth = 6,
+min_child_weight = 1,
+subsample = 0.8,
+colsample_bytree = 0.8
+)
+# Convert training data to matrix format
+X_train_matrix <- as.matrix(X_train)
+y_train_matrix <- as.matrix(y_train)
+# Convert training data to xgb.DMatrix format
+dtrain <- xgb.DMatrix(data = X_train_matrix, label = y_train_matrix)
+# Convert test data to matrix format
+X_test_matrix <- as.matrix(X_test)
+# Convert test data to xgb.DMatrix format
+dtest <- xgb.DMatrix(data = X_test_matrix)
+# Define watchlist
+watchlist <- list(train=dtrain)
+
+# Train the model
+xgb_mod <- xgb.train(params = params, data = dtrain, nrounds = 100, watchlist = watchlist, early_stoppin
+# Make predictions on the test set
+test_predictions_xgb <- exp(predict(xgb_mod, newdata = dtest))
+# Create a data frame for the submission
+submission_xgb <- data.frame(ID = test_data$ID, price = test_predictions_xgb)
+
+10
+
+# Write the submission data frame to a CSV file
+write.csv(submission_xgb, file = "submissionfinal_xgb.csv", row.names = FALSE)
+
+Gradient Boosting Machine
+For the next model, we utilized the Gradient Boosting Machine (GBM) approach. GBM is a powerful
+ensemble machine learning algorithm that produces a prediction model in the form of an ensemble of weak
+prediction models, typically decision trees. It builds the model in a stage-wise fashion and generalizes them
+by allowing optimization of an arbitrary differentiable loss function. A GBM model is trained using a grid
+of hyperparameters. The gbm function is used to fit models with different combinations of n.trees and
+interaction.depth. Predictions are then made on the validation set using each model. The Root Mean
+Square Error (RMSE) between the predicted and actual values is calculated as a measure of prediction error.
+The hyperparameters that gave the lowest RMSE are selected as the best ones. A final GBM model is then
+trained using these best hyperparameters. Finally, predictions are made on the test set using this best GBM
+model. These predictions can be used for further analysis or evaluation of the model’s performance. It’s
+worth noting that despite its versatility and power, GBM did not perform as well as some other models in
+this particular case. This could be due to various factors such as overfitting or not having enough data to
+effectively learn from.
+# Define parameters for the GBM model
+params <- list(
+distribution = "gaussian",
+n.trees = 100,
+interaction.depth = 4,
+shrinkage = 0.01,
+n.minobsinnode = 10
+)
+# Define the formula
+formula <- as.formula(paste("price ~", paste(features, collapse = " + ")))
+# Train the GBM model with the defined parameters
+gbm_model <- gbm(formula, data = cbind(X_train, price = y_train),
+distribution = params$distribution,
+n.trees = params$n.trees,
+interaction.depth = params$interaction.depth,
+shrinkage = params$shrinkage,
+n.minobsinnode = params$n.minobsinnode)
+# Make predictions on the test set
+test_predictions_gbm <- exp(predict(gbm_model, newdata = X_test, n.trees = params$n.trees))
+# Create a data frame for the submission
+submission_gbm <- data.frame(ID = test_data$ID, price = test_predictions_gbm)
+# Write the submission data frame to a CSV file
+write.csv(submission_gbm, file = "submissionfinal_gbm.csv", row.names = FALSE)
+
+Support Vector Regression
+For the final model, we employed the Support Vector Regression (SVR) approach. SVR is a type of Support
+Vector Machine that supports linear and non-linear regression. The idea of SVR is to find a function that
+11
+
+deviates at most from the actually obtained targets y for all the training data, and at the same time is as flat
+as possible. An SVR model is trained using the training data. The SVM function from the e1071 package
+is used to fit the model, where price ~ . indicates that price is the target variable and . includes all other
+variables in the dataset as predictors. Predictions are then made on the test set using the predict function.
+In this particular case, the Support Vector Regression (SVR) model outperformed the other models.
+# Fit the SVR model
+svr_model <- svm(y_train ~ ., data = data.frame(X_train_mat, y_train), type = "eps-regression")
+# Make predictions on the test set
+svr_preds_log <- predict(svr_model, newdata = data.frame(X_test_mat))
+svr_preds <- exp(svr_preds_log)
+# Create a data frame for the submission
+submission_svr <- data.frame(ID = test_data$ID, price = svr_preds)
+# Write the submission data frame to a CSV file
+write.csv(submission_svr, file = "submission_svr.csv", row.names = FALSE)
+
+12
+
+Results
+In the following, the results of the different machine learning models are presented and compared using the
+RMSE, shown in the following table:
+##
+Method Training_RMSE Test_RMSE
+## 1
+Linear Regression
+132.8673 252.9362
+## 2
+Ridge Regression
+131.9770 253.0386
+## 3
+Lasso Regression
+130.4341 253.3462
+## 4
+Random Forest
+137.8565 246.1227
+## 5
+XGBoost
+143.9013 248.7427
+## 6 Support Vector Regression
+130.9908 246.6817
+## 7
+Gradient Boosting
+111.4077 256.5276
+The RMSE on Training Data represents how well each regression model fits the training data. A lower RMSE
+on the training data indicates that the model is better at capturing the patterns and variations present in
+the training dataset. However, a very low RMSE on training data could be a sign of overfitting, where the
+model has memorized the training data but may not generalize well to new, unseen data. While the RMSE
+on Test Data represents how well each regression model performs on a separate dataset, often referred to
+as the test dataset. The test dataset is typically not used during the model training process and serves as
+a proxy for how the model might perform in the real world. A lower RMSE on the test data suggests that
+the model is better at making predictions on new, unseen data. Based on these considerations, the following
+section will provide a more detailed explanation of the model selection process.
+The Linear Regression was selected initially as a simple baseline model to understand the data. The low
+training RMSE (132.8673) suggests a good fit to the training data, but the significantly higher test RMSE
+(252.93616) indicates overfitting. This means the model is too simple to capture the data’s complexities and is
+not performing well on unseen data. Another possible reason for reduced performance is that the relationship
+between the dependent and independent variables may not be linear. In this case, linear prediction is not an
+accurate way of predicting the true values because it does not properly capture the underlying relationship.
+The implementation of Lasso Regression intended to reduce overfitting. A low training RMSE (130.4341)
+indicates a good fit to the training data. However, the high test RMSE (253.34616) suggests that the feature
+selection by lasso regression may be too strong, resulting in worse generalisation and even more overfitting.
+Given that there were already limited numerical variables available for prediction in the dataset, it’s possible
+that further selection and reduction of variables by lasso regression led to a loss of predictive power. This is
+because with too few variables, the model may struggle to capture the complexity of the underlying relationships in the data, and as a result its ability to make accurate predictions on unseen data is compromised. In
+such situations, finding the right balance between feature selection and model complexity is important. It is
+necessary to keep the relevant features while dropping irrelevant or noisy ones to avoid overfitting and keep
+predictive performance high.
+Ridge Regression was introduced to address overfitting while keeping all potential variables, unlike lasso
+regression which drops some of them. As shown in the table, both the training RMSE (131.977) and the
+test RMSE are quite similar to those of Lasso Regression. This suggests that the variables dropped by
+Lasso Regression may not have been as significant as initially thought.Compared to models such as Random
+Forest, Ridge Regression can achieve a lower test RMSE. However, the trade-off is that the training RMSE
+is higher, which may indicate overfitting of the training data.
+The decision to use Random Forest was based on its ensemble capabilities, which are designed to capture
+non-linear relationships and effectively reduce overfitting. As seen in the performance of the linear regression,
+the underlying relationship between the variables may not be linear, making the Random Forest a good fit
+for prediction purposes. The relatively low training RMSE (137.8565) indicates a strong fit to the training
+data, while still managing to avoid significant overfitting. The lower test RMSE (246.12271) indicates better
+
+13
+
+generalisation, highlighting the effectiveness of the Random Forest in reducing overfitting. In fact, of all the
+models tested, Random Forest showed the best performance on the test data.
+Due to computational limitations in this particular study, the number of trees in the Random Forest was
+limited to 100. To further improve predictions based on regression trees, cross-validation could be considered
+to determine the best hyperparameters for the regression tree, or even increasing the number of trees in the
+ensemble. This would likely contribute to even more accurate predictions.
+XGBoost was chosen for its predictive power and its ability to detect and use non linear relationships
+between variables. Similar to Random Forest, XGBoost uses decision trees, which explains why the training
+RMSE (143.9013) and test RMSE (248.74266) are comparable to those of Random Forest. With more
+computational resources, hyperparameter tuning can be performed to potentially find a better combination
+that will further reduce the RMSE. However, it’s important to note that increasing complexity can also
+increase bias and therefore the risk of overfitting.
+So, XGBoost’s strength in capturing complex, non-linear patterns can be useful for predicting Airbnb prices,
+but it involves higher computational requirements and long training times, with the added challenge of
+interpreting complex models when transparency and explainability are essential.
+The Gradient Boosting, which is also trained using decision trees, showed the worst performance compared
+to Random Forest and XGBoost, as shown by a high test RMSE (256.52756), indicating significant overfitting.
+This suggests that the model may have learned noise from the training data rather than the underlying
+patterns, affecting its ability to generalise.
+To overcome this, an improved model could limit the depth of the decision trees or reduce the number of
+decision trees. To reduce the problem of noise data being incorporated into the prediction, it could be
+beneficial to collect another dataset for evaluation with accurate values.The method used showed that it is
+important to carefully balance model complexity and the risk of overfitting to achieve the best predictive
+performance.
+The Support Vector Regression (SVR) were used several reasons. Firstly, it allows to consider non-linear
+relationships between variables and price. SVR is well able to capture complex, non-linear patterns in the
+data by using kernel trick techniques, effectively increasing the dimensionality of the data. In addition, SVR
+is robust to outliers, which are common in real-world datasets such as the Airbnb dataset. This means that
+SVR is less affected by extreme data points, while still providing accurate predictions. As a result, SVR
+performed strongly in this comparison, achieving the lowest RMSE values, along with Random Forest, for
+both the training and test datasets. To further optimise the SVR model, tuning of the hyperparameters is
+required. This involves testing different kernels, kernel parameters and regularisation terms to find the most
+effective combination.
+Overfitting and General Model Performance Training RMSE measures how well a model fits the
+training data. Lower training RMSE suggests a better fit. However, very low training RMSE can be a sign
+of overfitting, where the model captures noise in the training data. Test RMSE measures a model’s ability to
+generalize to new, unseen data. Lower test RMSE indicates better generalization, while significantly higher
+test RMSE compared to training RMSE suggests overfitting, where the model struggles to perform well on
+unseen data.
+Final Selection The final model choice should balance training and test RMSE. Models that perform well
+on the test data while controlling overfitting are preferred. In this context, Random Forest and SVR seem
+to perform well, indicating effective control over overfitting and better generalization. The goal is to select
+models that strike a balance between fitting the training data and generalizing to unseen test data. Therefore
+we chose Random Forest to be the best predictor for unseen data.
+
+14
+
+Discussion
+The concluding statements highlight the notable disparities in the Root Mean Square Error (RMSE) among
+the different regression models, suggesting that their performances are not consistent. Root Mean Square
+Error (RMSE) is a pivotal statistic employed to evaluate the predictive precision of regression models.
+Within this particular context, it assumes a crucial function in the comparative analysis of these models.
+The statement emphasizes the outstanding performance of the Random Forest model when applied to the
+test dataset. Although the Random Forest model demonstrated a larger root mean squared error (RMSE) on
+the training data compared to models such as the Gradient Boosting Machine (GBM), it exhibited superior
+performance in accurately predicting outcomes on unseen data. This highlights the effectiveness of the
+Random Forest model in accomplishing a trade-off between accurately identifying patterns in the training
+data and demonstrating robust generalization to unseen data.
+The aforementioned statements highlight the issue of overfitting, which is particularly noticeable in specific
+models such as Gradient Boosting Machines (GBM). The models had remarkably low root mean square
+error (RMSE) values when evaluated on the training data. However, their elevated RMSE values on the test
+data suggest the presence of overfitting. Overfitting occurs when a model encodes extraneous information
+or unimportant intricacies from the training dataset, rather than accurately discerning the fundamental
+patterns. Consequently, it exhibits subpar performance when applied to novel, unobserved data. In order to
+improve the accuracy of predictions in future endeavors, the statement proposes two feasible strategies:
+One way entails the adjustment of parameters associated with decision trees, which serve as the fundamental
+component of ensemble techniques like Random Forest and GBM. The model’s performance can be optimized
+by adjusting parameters such as tree depth, minimum samples per leaf, and the number of trees in the
+ensemble. Prudent adjustment of parameters has the potential to enhance the equilibrium between the
+complexity of a model and its ability to generalize.
+One further potential approach is integrating sentiment analysis into the modeling procedure. Sentiment
+analysis involves the assessment of the sentiment or emotional disposition of textual material. Within the
+framework of this analysis, the proposition entails the evaluation of the sentiment linked to the variable
+“names” and its incorporation into the modeling procedure. The inclusion of this additional component can
+offer supplementary perspectives and functionalities that enhance the precision of forecasts. This technique
+emphasizes the importance of feature selection and data preprocessing in the pursuit of enhancing model
+performance.
+In summary, the concluding remarks emphasize the importance of not only model selection but also the finetuning of models and the exploration of additional data features. The mention of RMSE values underscores
+the significance of robust model evaluation, and the need to strike a balance between training and test
+performance, ensuring practical applicability in real-world scenarios.
+
+15
+
+References
+Data.gov, Popular Baby Names, 2023 [online: https://catalog.data.gov/dataset/popular-baby-names/
+resource/02e8f55e-2157-4cb2-961a-2aabb75cbc8b accessed: 24.10.2023]
+Loïs Hardonk, Gender Discrimination on Airbnb: the Effect of Host Ethnicity, 2020 [online: https://
+studenttheses.uu.nl/handle/20.500.12932/36118 accessed 29.10.2023]
+Chicago Police Department, Annual Report, 2022 [online:
+https://home.chicagopolice.org/wpcontent/uploads/2022-Annual-Report-FOR-PUBLICATION.pdf accessed 29.10.2023]
+V. Rusakov Oleg; I. Jaksumbaeva Olga; A. Ivakina Anastasiya; B. Laskin Michael, Pricing in the Real
+Estate Market as a Stochastic Limit. Log Normal Approximation, 2015 [online: https://ieeexplore.ieee.org/
+abstract/document/7423970 accessed 29.10.2023]
+
+16

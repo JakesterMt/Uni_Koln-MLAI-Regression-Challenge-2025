@@ -1,0 +1,70 @@
+\section{Methods}\label{methods}
+
+\subsection{Strategy Overview}\label{strategy-overview}
+
+Objective: evaluate that RMSE must be minimized but not at the expense of interpretability. The linear model and the linear baseline are compared for predictive ability to increasingly complex tree ensembles, however, since all models run on the same cross validation folds, it's important to see which performed best incrementally. Model selection is made when RMSE is lowest but where distinctions are within a tie (\textless1\% difference), the easier to implement or explain to stakeholders gets the selection.
+
+\subsection{Data Partitioning}\label{data-partitioning}
+
+An 80/20 train-validation split (4,052 / 1,013 observations) occurs with initial\_split(\ldots, strata = price quartile) so that listing prices are relatively evenly distributed based on price to one another in each data set. If stratification is not in place, for example, all cheap or all expensive listings could end up in one data set which would bias model evaluation when testing predictions against like validation observations. The training set also serves data for vfold\_cv (five-fold cross-validation) with tune\_grid() and doParallel for appropriate resampling for model tuning. When the championship workflow is assessed, the final model retrains based on the train and validation sets for the final prediction that the Kaggle assessment uses.
+
+\subsection{Preprocessing Pipeline}\label{preprocessing-pipeline}
+
+The tidymodels::recipe where all the magic happens and the data gets baked occurs the same way for train, validation and test sets. We (i) replace numeric NAs with median values - establishing a no\_reviews variable to generate values for imputation, - (ii) one-hot encode categorical predictors creating dummy variables while maintaining dual indicators as dummy variables for later, (iii) standardize numeric predictors using z-score transformation, and (iv) treat the response as log\_price = log1p(price) - back transforming through expm1() for ease of use.
+
+The recipe artifact is saved (recipe\_prepped.rds) along with the processed design matrices so that our modelling process is repeatable, and we don't have to repeat upstream cleaning for whatever comes next down the line (stacking, etc.)
+
+All statistics (medians, means, standard deviations) are learned on the training fold to avoid leakage.
+
+\subsection{Models}\label{models}
+
+Ordinary Least Squares (OLS). The linear regression (parsnip::linear\_reg(engine = ``lm'')) serves as the baseline model for lower performances metrics and clear assignment of predictors to log-price. The coefficients are also semi-elasticities - percent price increase from the unit increase in the predictor - which assess the economic directional benefit of the engineered features to support/reject them. OLS is non-regularised, meaning it will be an appropriate exploratory method before generalisation, but it also means that it is overly sensitive to correlated dummy variables, meaning it will be used to a greater extent diagnostically than for predictive purposes.
+
+\textbf{Ridge Regression.}
+
+The ridge workflow replicates interpretability from the linear regression model but implements L2 regularisation through glmnet. A log spaced grid of penalties from 10⁻³ to 10³ (20 values total) will help determine the appropriate amount of shrinkage necessary to limit variance inflation from the neighbourhood and room-type one-hot encoded variables. Ridge regression works by shrinking coefficients toward zero but not away from inclusion entirely; therefore, it's a less strict model against overfitting, especially with replicated variables, should collinearity be true. Therefore, ridge will be used as a supportive alternative to see if some slight application of regularisation will help performance.
+
+\textbf{Lasso Regression.}
+
+The lasso workflow implements L1 regularisation instead, with the same log spaced penalty values as ridge but without the caveat that lasso can reduce weaker coefficients to zero - outcome exclusion from embedded feature selection. Therefore, lasso includes a desire for sparsity which clarifies which engineered variables - distance based predictors, recency of the review variables, and host portfolio characteristics - impact the variation in price. Therefore, while the predictive value (RMSE) comes out similarly as ridge, the ability to isolate a far smaller impactful predictor set provides interpretive value for this study for those most impactful for pricing.
+
+\textbf{Random Forest.}
+
+The random forest workflow (rand\_forest with ranger) employs an ensemble method of 500 bootstrap decision trees where at each split only a random selection of predictors is available for consideration. A 20 point random grid supports tuning mtry (finalised based on predictor space) and min\_n to ensure the tree's complexity is not too intricate to avoid overfitting. By averaging together so many de-correlated trees, a forest effectively finds non-linear relationships and interactive effects - like distance and room type interacting - but at the same time is less sensitive to outliers and noise. Therefore, in addition to vastly superior predictive value, this model provides impurity based variable importance measures (which are subsequently used in Section 4.2 to summarise primary price variation contributors) that more complicated models cannot ascertain.
+
+\textbf{XGBoost.}
+
+The xgboost workflow builds trees in a sequential manner where each subsequent tree aims to correct the residual error from the prior ensemble; therefore, it's a gradient boosting model compared to the decision tree and random forest noted previously where several trees are built simultaneously. In addition, boosting includes shrinkage, column subsetting and regularisation (via loss\_reduction, sample\_size and mtry) to prevent overfitting. A 30 point random grid across tree depth (3-8), learning rate (0.01-0.3), min\_n (1-5) and sample proportion (0.5-1.0) assesses which available level performs well from many available spans in one dimension. While boosting can be slower and less interpretable than random forests, boosted trees often provide strong competing performance so it's worthwhile to assess them and champion them when applicable in this study.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2698}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3968}}@{}}
+\caption{Comparison of regularized linear model characteristics}\tabularnewline
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Trait
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Ridge
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Lasso
+\end{minipage} \\
+\midrule\noalign{}
+\endfirsthead
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Trait
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Ridge
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Lasso
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Sparsity & Keeps all weights & Sets weak weights to zero \\
+Feature retention & No pruning & Selective \\
+Correlated predictors & Shares weight & Picks one \\
+Interpretation & Moderate & High \\
+\end{longtable}
